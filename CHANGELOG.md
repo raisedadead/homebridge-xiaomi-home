@@ -1,3 +1,11 @@
+## [1.0.6](https://github.com/raisedadead/homebridge-xiaomi-home/compare/v1.0.5...v1.0.6) (2026-12-13)
+
+
+### Bug Fixes
+
+* replace miio with a built-in miIO client ([a38c647](https://github.com/raisedadead/homebridge-xiaomi-home/commit/a38c647474757ac43e6c95d98857e8d2deaf7241))
+* support node 26 lts and drop five dev dependencies ([f676be1](https://github.com/raisedadead/homebridge-xiaomi-home/commit/f676be1b3a5bbd30da4522db42504fa980ea47f6))
+
 ## [1.0.5](https://github.com/raisedadead/homebridge-xiaomi-home/compare/v1.0.4...v1.0.5) (2026-12-13)
 
 
