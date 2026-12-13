@@ -13,8 +13,8 @@
       "devices": [
         {
           "name": "Office Floor Lamp",
-          "ip": "192.168.1.71",
-          "token": "94b5a9460e1f8b6d25695de73da2c53e",
+          "ip": "192.168.1.50",
+          "token": "<32-character hex token>",
           "model": "yeelink.light.color3"
         }
       ]

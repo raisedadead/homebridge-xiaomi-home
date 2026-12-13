@@ -11,6 +11,7 @@ coverage/
 test-homebridge/accessories/
 test-homebridge/persist/
 test-homebridge/*.log
+test-homebridge/config.json
 
 # Logs
 *.log
