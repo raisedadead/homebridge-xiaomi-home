@@ -1,6 +1,8 @@
 import miio, { Device } from 'miio';
 import { DeviceState, DeviceCapabilities, LoggerType } from '../types';
 
+const CALL_TIMEOUT_MS = 15000;
+
 export abstract class BaseDevice {
   abstract readonly model: string;
   abstract readonly name: string;
@@ -94,13 +96,22 @@ export abstract class BaseDevice {
       throw new Error('Device not connected after connect attempt');
     }
 
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timerId = setTimeout(
+        () => reject(new Error(`Call ${method} to ${this.ip} timed out`)),
+        CALL_TIMEOUT_MS,
+      );
+    });
     try {
-      return await this.device.call(method, params);
+      return await Promise.race([this.device.call(method, params), timeout]);
     } catch (error) {
       this.connected = false;
       this.device?.destroy();
       this.device = null;
       throw error;
+    } finally {
+      clearTimeout(timerId);
     }
   }
 
