@@ -200,6 +200,176 @@ describe('YeelightColorDevice HSV debounce', () => {
     expect(hsvCalls[0][1][0]).toBe(300);
   });
 
+  it('restores the cached hue and saturation when set_hsv fails', async () => {
+    const mockDev = createMockDevice();
+    vi.mocked(miio.device).mockResolvedValue(mockDev);
+
+    const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+    await device.connect();
+    device.cachedState.hue = 10;
+    device.cachedState.saturation = 20;
+    mockDev.call.mockRejectedValueOnce(new Error('Call to device timed out'));
+
+    const huePromise = device.setHue(180);
+    const satPromise = device.setSaturation(80);
+    const settled = Promise.allSettled([huePromise, satPromise]);
+    await vi.advanceTimersByTimeAsync(100);
+    await settled;
+
+    expect(device.cachedState.hue).toBe(10);
+    expect(device.cachedState.saturation).toBe(20);
+  });
+
+  it('keeps the last confirmed colour when two overlapping set_hsv calls fail', async () => {
+    const mockDev = createMockDevice();
+    vi.mocked(miio.device).mockResolvedValue(mockDev);
+
+    const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+    await device.connect();
+    device.cachedState.hue = 10;
+    device.cachedState.saturation = 20;
+    const slowFail = () =>
+      new Promise((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Call to device timed out')), 5000),
+      );
+    mockDev.call.mockImplementationOnce(slowFail).mockImplementationOnce(slowFail);
+
+    const first = Promise.allSettled([device.setHue(100)]);
+    await vi.advanceTimersByTimeAsync(100);
+    const second = Promise.allSettled([device.setHue(200)]);
+    await vi.advanceTimersByTimeAsync(5100);
+    await Promise.all([first, second]);
+
+    expect(device.cachedState.hue).toBe(10);
+    expect(device.cachedState.saturation).toBe(20);
+  });
+
+  it('stores the sent colour as confirmed after a successful set_hsv', async () => {
+    const mockDev = createMockDevice();
+    vi.mocked(miio.device).mockResolvedValue(mockDev);
+
+    const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+    await device.connect();
+    device.cachedState.hue = 10;
+    device.cachedState.saturation = 20;
+
+    const ok = device.setHue(100);
+    await vi.advanceTimersByTimeAsync(100);
+    await ok;
+    mockDev.call.mockRejectedValueOnce(new Error('Call to device timed out'));
+    const failed = Promise.allSettled([device.setHue(200)]);
+    await vi.advanceTimersByTimeAsync(100);
+    await failed;
+
+    expect(device.cachedState.hue).toBe(100);
+  });
+
+  describe('overlapping set_hsv replies', () => {
+    const reply = (ms: number, ok: boolean) => () =>
+      new Promise((resolve, reject) =>
+        setTimeout(() => (ok ? resolve(['ok']) : reject(new Error('timed out'))), ms),
+      );
+
+    const overlap = async (
+      first: () => Promise<unknown>,
+      second: () => Promise<unknown>,
+      third?: () => Promise<unknown>,
+    ) => {
+      const mockDev = createMockDevice();
+      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+      await device.connect();
+      device.cachedState.hue = 10;
+      mockDev.call.mockImplementationOnce(first).mockImplementationOnce(second);
+      const a = Promise.allSettled([device.setHue(100)]);
+      await vi.advanceTimersByTimeAsync(100);
+      const b = Promise.allSettled([device.setHue(200)]);
+      await vi.advanceTimersByTimeAsync(6000);
+      await Promise.all([a, b]);
+      if (third) {
+        mockDev.call.mockImplementationOnce(third);
+        const c = Promise.allSettled([device.setHue(300)]);
+        await vi.advanceTimersByTimeAsync(200);
+        await c;
+      }
+      return device.cachedState.hue;
+    };
+
+    it('shows the earlier colour when the later write fails first and the earlier one lands', async () => {
+      expect(await overlap(reply(5000, true), reply(1000, false))).toBe(100);
+    });
+
+    it('keeps the later colour when the earlier write lands after it', async () => {
+      expect(await overlap(reply(5000, true), reply(1000, true), reply(10, false))).toBe(200);
+    });
+
+    it('a poll that started before a colour write does not undo it', async () => {
+      const mockDev = createMockDevice();
+      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+      await device.connect();
+      const oldProps = ['on', '50', '4000', '0', '10', '20', '3'];
+      mockDev.call
+        .mockImplementationOnce(
+          () => new Promise(resolve => setTimeout(() => resolve(oldProps), 2000)),
+        )
+        .mockResolvedValueOnce(['ok']);
+
+      const poll = device.getState();
+      await vi.advanceTimersByTimeAsync(10);
+      const write = device.setHue(100);
+      await vi.advanceTimersByTimeAsync(2000);
+      await Promise.all([poll, write]);
+
+      expect(device.cachedState.hue).toBe(100);
+    });
+  });
+
+  it('a failed colour is not sent again with the next change', async () => {
+    const mockDev = createMockDevice();
+    vi.mocked(miio.device).mockResolvedValue(mockDev);
+
+    const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+    await device.connect();
+    device.cachedState.hue = 10;
+    device.cachedState.saturation = 20;
+    mockDev.call.mockRejectedValueOnce(new Error('Call to device timed out'));
+
+    const failed = Promise.allSettled([device.setHue(100), device.setSaturation(90)]);
+    await vi.advanceTimersByTimeAsync(100);
+    await failed;
+    const ok = device.setSaturation(50);
+    await vi.advanceTimersByTimeAsync(100);
+    await ok;
+
+    const hsvCalls = mockDev.call.mock.calls.filter(
+      (c: [string, (string | number)[]]) => c[0] === 'set_hsv',
+    );
+    expect(hsvCalls.at(-1)).toEqual(['set_hsv', [10, 50, 'smooth', 500]]);
+    expect(device.cachedState.hue).toBe(10);
+    expect(device.cachedState.saturation).toBe(50);
+  });
+
+  it('a device call that never answers fails after 15 s', async () => {
+    const mockDev = createMockDevice();
+    vi.mocked(miio.device).mockResolvedValue(mockDev);
+
+    const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
+    await device.connect();
+    mockDev.call.mockImplementationOnce(() => new Promise(() => undefined));
+
+    let outcome = 'pending';
+    device.setPower(true).then(
+      () => (outcome = 'resolved'),
+      (error: Error) => (outcome = error.message),
+    );
+    await vi.advanceTimersByTimeAsync(14999);
+    expect(outcome).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toMatch(/timed out/);
+    expect(mockDev.destroy).toHaveBeenCalled();
+  });
+
   it('clearPendingUpdates cancels pending HSV flush', async () => {
     const mockDev = createMockDevice();
     vi.mocked(miio.device).mockResolvedValue(mockDev);

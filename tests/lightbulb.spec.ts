@@ -504,4 +504,91 @@ describe('LightbulbAccessory', () => {
       expect(mockDevice.setBrightness).toHaveBeenCalledWith(50);
     });
   });
+
+  describe('onSet answers HomeKit before the 3 s slow-write warning', () => {
+    const writes = [
+      { characteristic: 'On', method: 'setPower', value: true },
+      { characteristic: 'Brightness', method: 'setBrightness', value: 50 },
+      { characteristic: 'ColorTemperature', method: 'setColorTemperature', value: 300 },
+      { characteristic: 'Hue', method: 'setHue', value: 120 },
+      { characteristic: 'Saturation', method: 'setSaturation', value: 80 },
+    ] as const;
+
+    const later = <T>(
+      ms: number,
+      settle: (resolve: (v?: T) => void, reject: (e: unknown) => void) => void,
+    ) =>
+      new Promise<T>((resolve, reject) => setTimeout(() => settle(resolve as never, reject), ms));
+
+    for (const { characteristic, method, value } of writes) {
+      it(`${characteristic} resolves by 2.5 s while the device call is still running`, async () => {
+        mockDevice[method].mockImplementation(() => later(6000, resolve => resolve()));
+        let settled = false;
+        const pending = Promise.resolve(handlers.get(characteristic)?.onSet!(value)).then(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(2499);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toBe(true);
+        await pending;
+      });
+    }
+
+    it('a late failure is logged and the state is read back from the device', async () => {
+      mockDevice.setPower.mockImplementation(() =>
+        later(6000, (_resolve, reject) => reject(new Error('Call to device timed out'))),
+      );
+      mockDevice.getState.mockResolvedValue(mockDevice.cachedState);
+      const pending = handlers.get('On')?.onSet!(false);
+      await vi.advanceTimersByTimeAsync(2500);
+      await expect(pending).resolves.toBeUndefined();
+      mockDevice.getState.mockClear();
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(mockPlatform.log.error).toHaveBeenCalledWith(
+        'Failed to set power:',
+        expect.objectContaining({ message: 'Call to device timed out' }),
+      );
+      expect(mockDevice.getState).toHaveBeenCalledTimes(1);
+      expect(mockAccessory._lightbulbService.updateCharacteristic).toHaveBeenCalledWith(
+        'On',
+        mockDevice.cachedState.power,
+      );
+    });
+
+    it('a poll does not read the device while a write is in flight', async () => {
+      mockDevice.setPower.mockImplementation(() => later(6000, resolve => resolve()));
+      mockDevice.getState.mockResolvedValue({ ...mockDevice.cachedState, power: false });
+      void handlers.get('On')?.onSet!(false);
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(mockDevice.getState).not.toHaveBeenCalled();
+    });
+
+    it('a late success reads the state back once, after the write settles', async () => {
+      mockDevice.setPower.mockImplementation(() => later(6000, resolve => resolve()));
+      mockDevice.getState.mockResolvedValue({ ...mockDevice.cachedState, power: false });
+      void handlers.get('On')?.onSet!(false);
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(mockDevice.getState).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockDevice.getState).toHaveBeenCalledTimes(1);
+      expect(mockAccessory._lightbulbService.updateCharacteristic).toHaveBeenCalledWith(
+        'On',
+        false,
+      );
+      expect(mockPlatform.log.error).not.toHaveBeenCalled();
+    });
+
+    it('late hue and saturation failures read the state back once', async () => {
+      const fails = () =>
+        later(6000, (_resolve, reject) => reject(new Error('Call to device timed out')));
+      mockDevice.setHue.mockImplementation(fails);
+      mockDevice.setSaturation.mockImplementation(fails);
+      mockDevice.getState.mockResolvedValue(mockDevice.cachedState);
+      void handlers.get('Hue')?.onSet!(120);
+      void handlers.get('Saturation')?.onSet!(80);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(mockDevice.getState).toHaveBeenCalledTimes(1);
+    });
+  });
 });

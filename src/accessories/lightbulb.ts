@@ -3,6 +3,8 @@ import { XiaomiHomePlatform } from '../platform';
 import { BaseDevice } from '../devices';
 import { PLUGIN_VERSION } from '../settings';
 
+const WRITE_REPLY_MS = 2500;
+
 export class LightbulbAccessory {
   private service: Service;
   private readonly Characteristic: typeof Characteristic;
@@ -12,6 +14,8 @@ export class LightbulbAccessory {
   private pollFailures = 0;
   private readonly maxPollFailures = 5;
   private backoffMs = 0;
+  private writesInFlight = 0;
+  private readBackDue = false;
 
   constructor(
     private readonly platform: XiaomiHomePlatform,
@@ -97,7 +101,9 @@ export class LightbulbAccessory {
 
     const poll = async () => {
       try {
-        await this.refreshState();
+        if (this.writesInFlight === 0) {
+          await this.refreshState();
+        }
         // Reset backoff on success
         this.pollFailures = 0;
         this.backoffMs = 0;
@@ -166,15 +172,45 @@ export class LightbulbAccessory {
     return this.device.cachedState.power;
   }
 
+  private async write(label: string, send: () => Promise<void>): Promise<void> {
+    const fail = (error: unknown) => this.platform.log.error(`Failed to set ${label}:`, error);
+    this.writesInFlight++;
+    const sent = send();
+    sent
+      .catch(() => undefined)
+      .then(() => {
+        this.writesInFlight--;
+        if (this.writesInFlight === 0 && this.readBackDue) {
+          this.readBackDue = false;
+          this.refreshState().catch(refreshError =>
+            this.platform.log.debug('Read-back after a slow write failed:', refreshError),
+          );
+        }
+      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>(resolve => {
+      timer = setTimeout(() => resolve('late'), WRITE_REPLY_MS);
+    });
+    try {
+      const outcome = await Promise.race([sent.then(() => 'sent' as const), late]);
+      if (outcome === 'late') {
+        this.readBackDue = true;
+        sent.catch(fail);
+      }
+    } catch (error) {
+      fail(error);
+      throw new this.platform.api.hap.HapStatusError(-70402);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async setOn(value: CharacteristicValue): Promise<void> {
     const power = value === true || value === 1;
-    try {
+    await this.write('power', async () => {
       await this.device.setPower(power);
       this.resetBackoff();
-    } catch (error) {
-      this.platform.log.error('Failed to set power:', error);
-      throw new this.platform.api.hap.HapStatusError(-70402);
-    }
+    });
   }
 
   async getBrightness(): Promise<CharacteristicValue> {
@@ -186,12 +222,7 @@ export class LightbulbAccessory {
     if (isNaN(level)) {
       throw new this.platform.api.hap.HapStatusError(-70410);
     }
-    try {
-      await this.device.setBrightness(level);
-    } catch (error) {
-      this.platform.log.error('Failed to set brightness:', error);
-      throw new this.platform.api.hap.HapStatusError(-70402);
-    }
+    await this.write('brightness', () => this.device.setBrightness(level));
   }
 
   async getColorTemperature(): Promise<CharacteristicValue> {
@@ -203,13 +234,8 @@ export class LightbulbAccessory {
     if (isNaN(mired)) {
       throw new this.platform.api.hap.HapStatusError(-70410);
     }
-    try {
-      const kelvin = this.miredToKelvin(mired);
-      await this.device.setColorTemperature(kelvin);
-    } catch (error) {
-      this.platform.log.error('Failed to set color temperature:', error);
-      throw new this.platform.api.hap.HapStatusError(-70402);
-    }
+    const kelvin = this.miredToKelvin(mired);
+    await this.write('color temperature', () => this.device.setColorTemperature(kelvin));
   }
 
   async getHue(): Promise<CharacteristicValue> {
@@ -221,12 +247,7 @@ export class LightbulbAccessory {
     if (isNaN(hue)) {
       throw new this.platform.api.hap.HapStatusError(-70410);
     }
-    try {
-      await this.device.setHue(hue);
-    } catch (error) {
-      this.platform.log.error('Failed to set hue:', error);
-      throw new this.platform.api.hap.HapStatusError(-70402);
-    }
+    await this.write('hue', () => this.device.setHue(hue));
   }
 
   async getSaturation(): Promise<CharacteristicValue> {
@@ -238,12 +259,7 @@ export class LightbulbAccessory {
     if (isNaN(sat)) {
       throw new this.platform.api.hap.HapStatusError(-70410);
     }
-    try {
-      await this.device.setSaturation(sat);
-    } catch (error) {
-      this.platform.log.error('Failed to set saturation:', error);
-      throw new this.platform.api.hap.HapStatusError(-70402);
-    }
+    await this.write('saturation', () => this.device.setSaturation(sat));
   }
 
   // Conversion utilities

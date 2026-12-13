@@ -23,12 +23,17 @@ export abstract class YeelightColorDevice extends BaseDevice {
   private hsvFlushPromise: Promise<void> | null = null;
   private hsvFlushResolve: (() => void) | null = null;
   private hsvFlushReject: ((error: unknown) => void) | null = null;
+  private confirmedHSV: { hue: number; sat: number } | null = null;
+  private confirmedHSVGeneration = 0;
+  private hsvGeneration = 0;
+  private newestHSVFailed = false;
 
   constructor(ip: string, token: string, log: LoggerType) {
     super(ip, token, log);
   }
 
   async getState(): Promise<DeviceState> {
+    const readGeneration = this.hsvGeneration;
     try {
       const props = (await this.call('get_prop', [
         'power',
@@ -51,15 +56,24 @@ export abstract class YeelightColorDevice extends BaseDevice {
       const colorTemp = parseInt(props[2], 10);
       const hue = parseInt(props[4], 10);
       const saturation = parseInt(props[5], 10);
+      const colourIsCurrent =
+        readGeneration === this.hsvGeneration &&
+        this.pendingHSV.hue === undefined &&
+        this.pendingHSV.sat === undefined;
 
       this.cachedState = {
         power: props[0] === 'on',
         brightness: isNaN(brightness) ? this.cachedState.brightness : brightness,
         colorTemp: isNaN(colorTemp) ? this.cachedState.colorTemp : colorTemp,
-        hue: isNaN(hue) ? this.cachedState.hue : hue,
-        saturation: isNaN(saturation) ? this.cachedState.saturation : saturation,
+        hue: isNaN(hue) || !colourIsCurrent ? this.cachedState.hue : hue,
+        saturation:
+          isNaN(saturation) || !colourIsCurrent ? this.cachedState.saturation : saturation,
         colorMode: String(props[6]) === '1' ? 'ct' : String(props[6]) === '2' ? 'rgb' : 'hsv',
       };
+      if (colourIsCurrent) {
+        this.confirmedHSV = { hue: this.cachedState.hue, sat: this.cachedState.saturation };
+        this.confirmedHSVGeneration = this.hsvGeneration;
+      }
 
       return this.cachedState;
     } catch (error) {
@@ -88,6 +102,7 @@ export abstract class YeelightColorDevice extends BaseDevice {
 
   async setHue(hue: number): Promise<void> {
     const clamped = Math.max(0, Math.min(360, hue));
+    this.confirmedHSV ??= { hue: this.cachedState.hue, sat: this.cachedState.saturation };
     this.pendingHSV.hue = clamped;
     this.cachedState.hue = clamped;
     this.cachedState.colorMode = 'hsv';
@@ -96,6 +111,7 @@ export abstract class YeelightColorDevice extends BaseDevice {
 
   async setSaturation(saturation: number): Promise<void> {
     const clamped = Math.max(0, Math.min(100, saturation));
+    this.confirmedHSV ??= { hue: this.cachedState.hue, sat: this.cachedState.saturation };
     this.pendingHSV.sat = clamped;
     this.cachedState.saturation = clamped;
     this.cachedState.colorMode = 'hsv';
@@ -122,14 +138,29 @@ export abstract class YeelightColorDevice extends BaseDevice {
       this.hsvFlushPromise = null;
       this.hsvFlushResolve = null;
       this.hsvFlushReject = null;
-
+      const generation = ++this.hsvGeneration;
+      this.newestHSVFailed = false;
+      const hue = this.pendingHSV.hue ?? this.cachedState.hue;
+      const sat = this.pendingHSV.sat ?? this.cachedState.saturation;
+      this.pendingHSV = {};
+      const showConfirmed = () => {
+        if (!this.confirmedHSV) return;
+        this.cachedState.hue = this.pendingHSV.hue ?? this.confirmedHSV.hue;
+        this.cachedState.saturation = this.pendingHSV.sat ?? this.confirmedHSV.sat;
+      };
       try {
-        const hue = this.pendingHSV.hue ?? this.cachedState.hue;
-        const sat = this.pendingHSV.sat ?? this.cachedState.saturation;
         await this.call('set_hsv', [hue, sat, 'smooth', 500]);
-        this.pendingHSV = {};
+        if (generation > this.confirmedHSVGeneration) {
+          this.confirmedHSV = { hue, sat };
+          this.confirmedHSVGeneration = generation;
+        }
+        if (generation === this.hsvGeneration || this.newestHSVFailed) showConfirmed();
         resolve?.();
       } catch (error) {
+        if (generation === this.hsvGeneration) {
+          this.newestHSVFailed = true;
+          showConfirmed();
+        }
         reject?.(error);
       }
     }, 100);
