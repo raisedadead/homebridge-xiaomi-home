@@ -1,3 +1,10 @@
+## [1.0.5](https://github.com/raisedadead/homebridge-xiaomi-home/compare/v1.0.4...v1.0.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* answer HomeKit writes within 2.5 s ([#4](https://github.com/raisedadead/homebridge-xiaomi-home/issues/4)) ([13b2681](https://github.com/raisedadead/homebridge-xiaomi-home/commit/13b2681203f702da71f153975da09057bec257a0))
+
 ## [1.0.4](https://github.com/raisedadead/homebridge-xiaomi-home/compare/v1.0.3...v1.0.4) (2026-02-09)
 
 

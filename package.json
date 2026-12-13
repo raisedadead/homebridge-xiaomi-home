@@ -1,6 +1,6 @@
 {
   "name": "homebridge-xiaomi-home",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Homebridge plugin for Xiaomi/Yeelight smart home devices",
   "keywords": [
     "homebridge-plugin",
