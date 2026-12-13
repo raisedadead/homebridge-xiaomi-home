@@ -57,9 +57,6 @@
     "test-device": "node scripts/test-device.mjs",
     "debug": "node scripts/debug.mjs"
   },
-  "dependencies": {
-    "miio": "^0.15.6"
-  },
   "devDependencies": {
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/exec": "^7.1.0",

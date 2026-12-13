@@ -5,7 +5,7 @@
  * Usage: node scripts/test-device.mjs <ip> <token>
  */
 
-import miio from 'miio';
+import { connect } from '../dist/miio.js';
 
 const [ip, token] = process.argv.slice(2);
 
@@ -35,7 +35,7 @@ console.log(`\nTesting device at ${ip}...`);
 console.log('─'.repeat(40));
 
 try {
-  const device = await miio.device({ address: ip, token });
+  const device = await connect({ address: ip, token });
   console.log('✓ Connected\n');
 
   const props = await device.call('get_prop', [

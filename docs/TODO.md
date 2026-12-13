@@ -66,59 +66,6 @@ Each method reads from `cachedState` for the other value, causing stale data iss
 
 ## Medium Priority
 
-### Incomplete miio Type Declarations (#19)
-
-**Problem:** The `src/miio.d.ts` file has minimal type coverage. Missing:
-
-- Error types from miio library
-- Connection event types
-- Device discovery types
-- Full method signatures
-
-**Affected files:**
-
-- `src/miio.d.ts`
-
-**Current state:**
-
-```typescript
-export interface Device {
-  call(method: string, params: (string | number)[]): Promise<unknown>;
-  destroy(): void;
-}
-```
-
-**Ideal state:**
-
-```typescript
-export interface MiioError extends Error {
-  code: 'timeout' | 'token' | 'network' | string;
-  device: Device | null;
-}
-
-export interface Device {
-  call<T = unknown>(method: string, params: readonly (string | number)[]): Promise<T>;
-  destroy(): void;
-  on(event: 'connected', listener: () => void): this;
-  on(event: 'disconnected', listener: () => void): this;
-  on(event: 'error', listener: (error: MiioError) => void): this;
-}
-
-export interface DiscoveryOptions {
-  cacheTime?: number;
-}
-
-export function devices(options?: DiscoveryOptions): AsyncIterable<Device>;
-export function browse(options?: DiscoveryOptions): EventEmitter;
-```
-
-**Resources:**
-
-- miio source: https://github.com/aholstenson/miio
-- API reference needed from library inspection
-
----
-
 ### setOn() Value Casting (#20)
 
 **Problem:** `setOn(value: CharacteristicValue)` casts `value as boolean`, but HomeKit may send `0`/`1` for
@@ -184,48 +131,11 @@ try {
 
 ---
 
-## Low Priority
-
-### miio Package Unmaintained (#23)
-
-**Problem:** The `miio` package (v0.15.6) was last updated in 2019. Potential issues:
-
-- No modern Node.js support guarantees
-- Possible security vulnerabilities
-- No bug fixes or improvements
-
-**Current dependency:**
-
-```json
-"dependencies": {
-  "miio": "^0.15.6"
-}
-```
-
-**Alternatives to evaluate:**
-
-1. **Fork miio** - Maintain our own version with fixes
-2. **miio-api** - Alternative package (evaluate compatibility)
-3. **Direct protocol implementation** - Maximum control but high effort
-
-**Evaluation criteria:**
-
-- Node 22/24 compatibility
-- Security audit status
-- Active maintenance
-- API compatibility with current code
-
-**Resources:**
-
-- miio protocol docs: https://github.com/OpenMiHome/mihome-binary-protocol
-- python-miio (reference): https://github.com/rytilahti/python-miio
-
----
-
 ## Completed
 
 - [x] #8 - Polling backoff (exponential backoff implemented)
 - [x] #11 - Schema required syntax (moved to top-level array)
+- [x] #19, #23 - Replaced the unmaintained `miio` package with `src/miio.ts`
 - [x] #21-22 - DRY violation (created YeelightColorDevice base class)
 
 ---
@@ -234,7 +144,7 @@ try {
 
 The following areas need more test coverage:
 
-1. **Integration tests with mocked miio:**
+1. **Integration tests with the fake miIO lamp from `tests/miio.spec.ts`:**
    - Device connection success/failure
    - State polling with various responses
    - Command execution with errors

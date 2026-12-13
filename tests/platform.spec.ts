@@ -1,10 +1,5 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 
-vi.mock('miio', () => ({
-  default: { device: vi.fn() },
-  device: vi.fn(),
-}));
-
 vi.mock('homebridge', () => ({}));
 
 const mockLightbulbAccessory = vi.fn().mockImplementation(() => ({

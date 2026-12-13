@@ -2,15 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { YeelinkLightColor3 } from '../src/devices/yeelink.light.color3';
 import type { LoggerType } from '../src/types';
 
-vi.mock('miio', () => {
-  return {
-    default: {
-      device: vi.fn(),
-    },
-  };
-});
+vi.mock('../src/miio', () => ({ connect: vi.fn() }));
 
-import miio from 'miio';
+import { connect } from '../src/miio';
 
 const mockLog: LoggerType = {
   info: vi.fn(),
@@ -38,13 +32,13 @@ describe('BaseDevice', () => {
   });
 
   describe('connection timeout', () => {
-    it('rejects after 10s when miio.device() hangs', async () => {
+    it('rejects after 10s when connect() hangs', async () => {
       vi.useFakeTimers();
 
       const handler = (_reason: unknown, _promise: Promise<unknown>) => {};
       process.on('unhandledRejection', handler);
 
-      vi.mocked(miio.device).mockImplementation(() => new Promise(() => {}));
+      vi.mocked(connect).mockImplementation(() => new Promise(() => {}));
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       const connectPromise = device.connect();
@@ -52,13 +46,15 @@ describe('BaseDevice', () => {
       await vi.advanceTimersByTimeAsync(10000);
 
       await expect(connectPromise).rejects.toThrow('Connection to 192.168.1.100 timed out');
+      const [{ signal }] = vi.mocked(connect).mock.calls[0];
+      expect(signal?.aborted).toBe(true);
 
       process.removeListener('unhandledRejection', handler);
     });
 
-    it('connects successfully when miio.device() resolves in time', async () => {
+    it('connects successfully when connect() resolves in time', async () => {
       const mockDev = createMockDevice();
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
@@ -70,7 +66,7 @@ describe('BaseDevice', () => {
   describe('shutdown guard', () => {
     it('rejects calls after disconnect', async () => {
       const mockDev = createMockDevice();
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
@@ -82,7 +78,7 @@ describe('BaseDevice', () => {
 
     it('destroys device on disconnect', async () => {
       const mockDev = createMockDevice();
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
@@ -97,7 +93,7 @@ describe('BaseDevice', () => {
     it('destroys and nulls device on call failure, then reconnects on next call', async () => {
       const mockDev1 = createMockDevice();
       mockDev1.call.mockRejectedValueOnce(new Error('network error'));
-      vi.mocked(miio.device).mockResolvedValueOnce(mockDev1);
+      vi.mocked(connect).mockResolvedValueOnce(mockDev1);
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
@@ -106,7 +102,7 @@ describe('BaseDevice', () => {
       expect(mockDev1.destroy).toHaveBeenCalled();
 
       const mockDev2 = createMockDevice();
-      vi.mocked(miio.device).mockResolvedValueOnce(mockDev2);
+      vi.mocked(connect).mockResolvedValueOnce(mockDev2);
 
       await device.setPower(false);
       expect(mockDev2.call).toHaveBeenCalledWith('set_power', ['off', 'smooth', 500]);
@@ -117,7 +113,7 @@ describe('BaseDevice', () => {
     it('parses valid device response and updates cachedState', async () => {
       const mockDev = createMockDevice();
       mockDev.call.mockResolvedValueOnce(['on', '75', '4000', '16711680', '180', '50', '1']);
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
@@ -136,7 +132,7 @@ describe('BaseDevice', () => {
     it('returns cached state on invalid response', async () => {
       const mockDev = createMockDevice();
       mockDev.call.mockResolvedValueOnce(['on']);
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
 
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
@@ -159,7 +155,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('sends a single set_hsv call when setHue and setSaturation are called in rapid succession', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -180,7 +176,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('uses latest values when setHue is called multiple times rapidly', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -202,7 +198,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('restores the cached hue and saturation when set_hsv fails', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -222,7 +218,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('keeps the last confirmed colour when two overlapping set_hsv calls fail', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -246,7 +242,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('stores the sent colour as confirmed after a successful set_hsv', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -276,7 +272,7 @@ describe('YeelightColorDevice HSV debounce', () => {
       third?: () => Promise<unknown>,
     ) => {
       const mockDev = createMockDevice();
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
       device.cachedState.hue = 10;
@@ -305,7 +301,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
     it('a poll that started before a colour write does not undo it', async () => {
       const mockDev = createMockDevice();
-      vi.mocked(miio.device).mockResolvedValue(mockDev);
+      vi.mocked(connect).mockResolvedValue(mockDev);
       const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
       await device.connect();
       const oldProps = ['on', '50', '4000', '0', '10', '20', '3'];
@@ -327,7 +323,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('a failed colour is not sent again with the next change', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -352,7 +348,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('a device call that never answers fails after 15 s', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();
@@ -372,7 +368,7 @@ describe('YeelightColorDevice HSV debounce', () => {
 
   it('clearPendingUpdates cancels pending HSV flush', async () => {
     const mockDev = createMockDevice();
-    vi.mocked(miio.device).mockResolvedValue(mockDev);
+    vi.mocked(connect).mockResolvedValue(mockDev);
 
     const device = new YeelinkLightColor3('192.168.1.100', 'token123', mockLog);
     await device.connect();

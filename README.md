@@ -83,6 +83,7 @@ Verify your device token works before configuring:
 git clone https://github.com/raisedadead/homebridge-xiaomi-home.git
 cd homebridge-xiaomi-home
 npm install
+npm run build
 node scripts/test-device.mjs <ip> <token>
 ```
 

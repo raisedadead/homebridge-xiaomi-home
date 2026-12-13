@@ -1,4 +1,4 @@
-import miio, { Device } from 'miio';
+import { connect, MiioDevice } from '../miio';
 import { DeviceState, DeviceCapabilities, LoggerType } from '../types';
 
 const CALL_TIMEOUT_MS = 15000;
@@ -9,7 +9,7 @@ export abstract class BaseDevice {
   abstract readonly capabilities: DeviceCapabilities;
   abstract readonly colorTempRange: { min: number; max: number };
 
-  protected device: Device | null = null;
+  protected device: MiioDevice | null = null;
   protected connected = false;
   protected connecting: Promise<void> | null = null;
   private shuttingDown = false;
@@ -48,15 +48,19 @@ export abstract class BaseDevice {
 
   private async doConnect(): Promise<void> {
     let timerId: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
     const timeout = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => reject(new Error(`Connection to ${this.ip} timed out`)), 10000);
+      timerId = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`Connection to ${this.ip} timed out`));
+      }, 10000);
     });
     timeout.catch(() => {});
     try {
-      this.device = (await Promise.race([
-        miio.device({ address: this.ip, token: this.token }),
+      this.device = await Promise.race([
+        connect({ address: this.ip, token: this.token, signal: controller.signal }),
         timeout,
-      ])) as Device;
+      ]);
       this.connected = true;
       this.log.info(`Connected to ${this.name} at ${this.ip}`);
     } catch (error) {

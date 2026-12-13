@@ -178,11 +178,6 @@ describe('Value Clamping', () => {
 
 // ---- LightbulbAccessory integration tests ----
 
-vi.mock('miio', () => ({
-  default: { device: vi.fn() },
-  device: vi.fn(),
-}));
-
 vi.mock('homebridge', () => ({}));
 
 vi.mock('../src/devices', () => ({
