@@ -7,7 +7,6 @@
  * Requires .env file with device configs (see .env.example)
  */
 
-import { config } from 'dotenv';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +20,7 @@ if (!existsSync(envPath)) {
   process.exit(1);
 }
 
-config({ path: envPath, quiet: true });
+process.loadEnvFile(envPath);
 const env = process.env;
 
 // Parse devices
